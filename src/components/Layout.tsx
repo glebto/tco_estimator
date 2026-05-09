@@ -5,17 +5,23 @@ import { getCalculations, deleteCalculation } from '../utils/storage';
 import { formatCurrency, calculateTCO } from '../utils/calculations';
 import { format } from 'date-fns';
 import { ru } from 'date-fns/locale';
-import { Calculator, ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react';
+import { Calculator, ChevronLeft, ChevronRight, Menu, Plus, Trash2, X } from 'lucide-react';
 
 interface LayoutProps {
     children: React.ReactNode;
 }
 
+const MOBILE_MAX_WIDTH = 768;
+
 export const Layout: React.FC<LayoutProps> = ({ children }) => {
     const [calculations, setCalculations] = useState<Calculation[]>([]);
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+    const [isMobileLayout, setIsMobileLayout] = useState(false);
+    const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const location = useLocation();
     const navigate = useNavigate();
+
+    const closeMobileMenu = useCallback(() => setIsMobileMenuOpen(false), []);
 
     const loadCalculations = useCallback(() => {
         setCalculations(getCalculations());
@@ -33,6 +39,48 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
         };
     }, [loadCalculations]);
 
+    useEffect(() => {
+        const mq = window.matchMedia(`(max-width: ${MOBILE_MAX_WIDTH}px)`);
+        const sync = () => {
+            const mobile = mq.matches;
+            setIsMobileLayout(mobile);
+            if (!mobile) {
+                setIsMobileMenuOpen(false);
+            }
+        };
+        sync();
+        mq.addEventListener('change', sync);
+        return () => mq.removeEventListener('change', sync);
+    }, []);
+
+    useEffect(() => {
+        const onResize = () => {
+            if (window.innerWidth > MOBILE_MAX_WIDTH && isMobileMenuOpen) {
+                setIsMobileMenuOpen(false);
+            }
+        };
+        window.addEventListener('resize', onResize);
+        return () => window.removeEventListener('resize', onResize);
+    }, [isMobileMenuOpen]);
+
+    useEffect(() => {
+        if (!isMobileLayout || !isMobileMenuOpen) return;
+        const prevOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        return () => {
+            document.body.style.overflow = prevOverflow;
+        };
+    }, [isMobileLayout, isMobileMenuOpen]);
+
+    useEffect(() => {
+        if (!isMobileMenuOpen || !isMobileLayout) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setIsMobileMenuOpen(false);
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [isMobileMenuOpen, isMobileLayout]);
+
     const handleDelete = (id: string, e: React.MouseEvent) => {
         e.stopPropagation();
         if (confirm('Удалить расчет?')) {
@@ -49,17 +97,46 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
 
     const handleNewCalculation = () => {
         navigate('/calculation/new');
+        closeMobileMenu();
+    };
+
+    const handleGoToCalculation = (calcId: string) => {
+        navigate(`/calculation/${calcId}`);
+        closeMobileMenu();
     };
 
     const isCalcActive = (id: string) =>
         location.pathname === `/calculation/${id}` ||
         location.pathname === `/calculation/${id}/edit`;
 
-    const asideClass = ['app-sidebar', !isSidebarOpen ? 'app-sidebar--collapsed' : ''].filter(Boolean).join(' ');
+    const asideCollapsed = !isSidebarOpen && !isMobileLayout;
+    const showExpandedSidebar = isSidebarOpen || isMobileLayout;
+
+    const asideClass = [
+        'app-sidebar',
+        asideCollapsed ? 'app-sidebar--collapsed' : '',
+        isMobileLayout ? 'app-sidebar--mobile-drawer' : '',
+        isMobileLayout && isMobileMenuOpen ? 'app-sidebar--drawer-open' : ''
+    ]
+        .filter(Boolean)
+        .join(' ');
 
     return (
         <div className="app-shell">
-            <aside className={asideClass}>
+            {isMobileLayout && isMobileMenuOpen && (
+                <button
+                    type="button"
+                    className="app-sidebar-overlay"
+                    onClick={closeMobileMenu}
+                    aria-label="Закрыть меню"
+                />
+            )}
+
+            <aside
+                className={asideClass}
+                aria-hidden={isMobileLayout && !isMobileMenuOpen}
+                tabIndex={isMobileLayout && !isMobileMenuOpen ? -1 : undefined}
+            >
                 <button
                     type="button"
                     className="app-sidebar__toggle"
@@ -68,6 +145,17 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
                 >
                     {isSidebarOpen ? <ChevronLeft size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
                 </button>
+
+                {isMobileLayout && (
+                    <button
+                        type="button"
+                        className="app-sidebar-close"
+                        onClick={closeMobileMenu}
+                        aria-label="Закрыть меню"
+                    >
+                        <X size={22} aria-hidden />
+                    </button>
+                )}
 
                 <div className="app-sidebar__header">
                     <div className="app-sidebar__brand">
@@ -91,7 +179,7 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
                 <div className="app-sidebar__list">
                     {calculations.length === 0 ? (
                         <div className="app-sidebar__empty">
-                            {isSidebarOpen ? 'Нет расчётов. Создайте первый!' : '—'}
+                            {showExpandedSidebar ? 'Нет расчётов. Создайте первый!' : '—'}
                         </div>
                     ) : (
                         calculations.map((calc) => {
@@ -104,15 +192,15 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
                                     role="button"
                                     tabIndex={0}
                                     className={`app-sidebar__item ${isActive ? 'app-sidebar__item--active' : ''}`}
-                                    onClick={() => navigate(`/calculation/${calc.id}`)}
+                                    onClick={() => handleGoToCalculation(calc.id)}
                                     onKeyDown={(e) => {
                                         if (e.key === 'Enter' || e.key === ' ') {
                                             e.preventDefault();
-                                            navigate(`/calculation/${calc.id}`);
+                                            handleGoToCalculation(calc.id);
                                         }
                                     }}
                                 >
-                                    {isSidebarOpen ? (
+                                    {showExpandedSidebar ? (
                                         <>
                                             <div className="app-sidebar__item-row">
                                                 <div>
@@ -144,7 +232,20 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
                 </div>
             </aside>
 
-            <main className="app-main">{children}</main>
+            <main className={['app-main', isMobileLayout ? 'app-main--mobile-offset' : ''].filter(Boolean).join(' ')}>
+                {isMobileLayout && (
+                    <button
+                        type="button"
+                        className="app-menu-button"
+                        onClick={() => setIsMobileMenuOpen(true)}
+                        aria-label="Открыть меню"
+                        aria-expanded={isMobileMenuOpen}
+                    >
+                        <Menu size={22} strokeWidth={2} aria-hidden />
+                    </button>
+                )}
+                {children}
+            </main>
         </div>
     );
 };
